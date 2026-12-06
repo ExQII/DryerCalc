@@ -73,7 +73,7 @@ LIGHT = Tokens(
     surface="#FFFFFF", surface2="#F8F7F4", field="#FFFFFF",
     line="#E8E4DC", line_soft="#F2F0EB", line_strong="#D4CFC5",
     ink="#1C1917", ink2="#57534E", muted="#5C5752",
-    accent="#B45309", accent_hover="#C2410C", accent_edge="#9A3412", accent_ink="#1C1917", accent_deep="#9A3412",
+    accent="#9A3412", accent_hover="#B45309", accent_edge="#7C2D12", accent_ink="#FFFFFF", accent_deep="#9A3412",
     accent_tint="#FEF3C7",
     steel="#2563EB", steel_tint="#EFF6FF",
     good="#16A34A", good_tint="#F0FDF4", good_ink="#14532D",
