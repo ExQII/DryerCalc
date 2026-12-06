@@ -47,6 +47,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-build.txt
 
+      - name: Кэш PyInstaller
+        uses: actions/cache@v4
+        with:
+          path: |
+            build
+            dist
+            *.spec
+          key: pyinstaller-${{ runner.os }}-${{ hashFiles('requirements-build.txt', 'DryerCalc.spec', 'DryerCalc_dir.spec') }}-${{ github.sha }}
+          restore-keys: |
+            pyinstaller-${{ runner.os }}-${{ hashFiles('requirements-build.txt', 'DryerCalc.spec', 'DryerCalc_dir.spec') }}-
+
       - name: Тесты
         env:
           QT_QPA_PLATFORM: offscreen
@@ -66,8 +77,8 @@ jobs:
 
       - name: Сборка exe (один файл) и папки для установщика
         run: |
-          pyinstaller --noconfirm --clean DryerCalc.spec
-          pyinstaller --noconfirm DryerCalc_dir.spec
+          pyinstaller --noconfirm --optimize=2 DryerCalc.spec
+          pyinstaller --noconfirm --optimize=2 DryerCalc_dir.spec
 
       - name: Самопроверка собранного exe
         shell: pwsh
@@ -103,7 +114,7 @@ jobs:
             dist/Правила работы DryerCalc.txt
             dist/selftest.txt
             dist/selftest_*.png
-          retention-days: 7
+          retention-days: 30
 
       # GitHub выбрасывает кириллицу из имён файлов релиза («Инструкция DryerCalc.txt» → «DryerCalc.txt»),
       # и два текстовых файла получили бы одно имя — поэтому в релиз они идут с латинскими именами.
