@@ -61,8 +61,11 @@ def meter_bias(pairs: Sequence[Dict]) -> Dict:
       M0: постоянная a (среднее; 95 % интервал по Стьюденту);
       M1: a + k_w·(показание − 20) — влагомер ошибается по-разному на сырых и сухих пробах;
       M2: a + k_w·(показание − 20) + k_t·(T − 30) — ещё и зависит от температуры зерна.
-    Сложный вариант выбирается, только когда данных достаточно (M1: ≥ 10 пар, M2: ≥ 12 пар с T) и его
-    коэффициент значим (больше двух своих стандартных ошибок). Выбросы (> 3 MAD от медианы) не учитываются."""
+    Сложный вариант выбирается, когда данных достаточно и коэффициент значим:
+      M1 — ≥ 10 пар и |k_w| > 2·SE;
+      M2 — ≥ 6 пар с температурой, разброс T ≥ 8 °C и |k_t| (после мягкой усадки) > 1.5·SE.
+    Выбросы (> 3 MAD от медианы) не учитываются. Для k_t применяется мягкое притяжение к нулю,
+    чтобы при малом числе точек оценка не переобучалась."""
     rows = []
     for i, pr in enumerate(pairs):
         a, b = _f(pr.get("reading")), _f(pr.get("ref"))
@@ -95,16 +98,27 @@ def meter_bias(pairs: Sequence[Dict]) -> Dict:
         res["m1"] = {"a": beta[0], "kw": beta[1], "se_kw": se_b[1], "sd": s_res, "se_a": se_b[0]}
         if n >= 10 and abs(beta[1]) > 2.0 * se_b[1]:
             res.update({"choice": "M1", "a": beta[0], "kw": beta[1], "se_a": se_b[0]})
-    # M2
+    # M2 — температурная составляющая (с мягким prior, чтобы при малом n не переобучаться)
     with_t = [(a, b, t) for a, b, t in use if t is not None]
-    if len(with_t) >= 5 and len(with_t) >= 0.7 * n:
+    if len(with_t) >= 4 and len(with_t) >= 0.6 * n:
         ts = [t for _, _, t in with_t]
-        if max(ts) - min(ts) >= 5.0:
+        t_range = max(ts) - min(ts)
+        if t_range >= 6.0:
+            # Обычный МНК
             beta, se_b, s_res = _ols([[1.0, a - 20.0, t - 30.0] for a, _, t in with_t], [a - b for a, b, _ in with_t])
-            res["m2"] = {"a": beta[0], "kw": beta[1], "kt": beta[2], "se_kw": se_b[1], "se_kt": se_b[2], "sd": s_res,
-                         "se_a": se_b[0]}
-            if len(with_t) >= 12 and abs(beta[2]) > 2.0 * se_b[2]:
-                res.update({"choice": "M2", "a": beta[0], "kw": beta[1], "kt": beta[2], "se_a": se_b[0]})
+            # Мягкое притяжение k_t к нулю: сила prior ≈ 5 «виртуальных» точек.
+            # Чем меньше данных или меньше разброс T, тем сильнее усадка.
+            prior_strength = 5.0
+            shrink = len(with_t) / (len(with_t) + prior_strength * (8.0 / max(t_range, 8.0)))
+            kt_raw = beta[2]
+            kt_shrunk = kt_raw * shrink
+            # Стандартная ошибка тоже чуть увеличивается из-за усадки (консервативно)
+            se_kt = se_b[2] / max(shrink, 0.3)
+            res["m2"] = {"a": beta[0], "kw": beta[1], "kt": kt_shrunk, "kt_raw": kt_raw,
+                         "se_kw": se_b[1], "se_kt": se_kt, "sd": s_res, "se_a": se_b[0], "shrink": shrink}
+            # Выбираем M2 раньше: с 6 пар при достаточном разбросе T и если усаженный k_t не слишком мал
+            if len(with_t) >= 6 and t_range >= 8.0 and abs(kt_shrunk) > 1.5 * se_kt:
+                res.update({"choice": "M2", "a": beta[0], "kw": beta[1], "kt": kt_shrunk, "se_a": se_b[0]})
     if n < 2:
         res["text"] = f"Одна пара: поправка {mean:+.2f} п.п., оценить точность нельзя."
     else:
@@ -121,10 +135,11 @@ def meter_bias(pairs: Sequence[Dict]) -> Dict:
                     + ".")
         if "m2" in res:
             m2 = res["m2"]
-            sig = abs(m2["kt"]) > 2.0 * m2["se_kt"]
-            txt += (f"<br>Зависимость от T зерна: k_t = {m2['kt']:+.3f} ± {m2['se_kt']:.3f} на 1 °C — "
-                    + (("значима" if sig else "не значима") if len(with_t) >= 12
-                       else f"пар с T мало ({len(with_t)}), не учитывается: нужно ≥ 12") + ".")
+            sig = abs(m2["kt"]) > 1.5 * m2["se_kt"]
+            shrink_note = f" (усадка ×{m2.get('shrink', 1):.2f})" if m2.get("shrink", 1) < 0.95 else ""
+            txt += (f"<br>Зависимость от T зерна: k_t = {m2['kt']:+.3f} ± {m2['se_kt']:.3f} на 1 °C{shrink_note} — "
+                    + (("значима" if sig else "не значима") if len(with_t) >= 6
+                       else f"пар с T мало ({len(with_t)}), оценивается осторожно") + ".")
         names = {"M0": "постоянная", "M1": "с наклоном по показанию", "M2": "с наклоном и температурой"}
         txt += f"<br>Рекомендуется: <b>{names[res['choice']]}</b> — a = {res['a']:+.2f}" + \
                (f", k_w = {res['kw']:+.3f}" if res["choice"] != "M0" else "") + \
